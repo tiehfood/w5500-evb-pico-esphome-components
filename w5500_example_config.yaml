@@ -1,0 +1,53 @@
+esphome:
+  friendly_name: "W5500-EVB-Pico"
+  name: w5500
+  platformio_options:
+    build_flags:
+      - -Dpadsbank0_hw=pads_bank0_hw
+
+logger:
+  baud_rate: 0
+  level: DEBUG
+
+api:
+  # remove if added to HA
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+
+external_components:
+  - source: github://tiehfood/w5500-evb-pico-esphome-components@main
+    components: [async_tcp, ethernet, web_server]
+
+web_server:
+  port: 80
+  version: 3
+  local: true
+
+rp2040:
+  board: wiznet_5500_evb_pico
+  framework:
+    platform_version: https://github.com/maxgerhardt/platform-raspberrypi.git#develop
+    version: 5.4.4
+    source: https://github.com/earlephilhower/arduino-pico.git#5.4.4
+
+ethernet:
+
+switch:
+  - platform: gpio
+    pin: 25
+    name: "Onboard LED"
+    id: onboard_led
+  - platform: restart
+    name: "Restart Device"
+    entity_category: "diagnostic"
+
+sensor:
+  - platform: adc
+    pin: TEMPERATURE
+    name: "Core Temperature"
+    unit_of_measurement: "°C"
+    entity_category: "diagnostic"
+    filters:
+      - lambda: return 27 - (x - 0.706f) / 0.001721f;
