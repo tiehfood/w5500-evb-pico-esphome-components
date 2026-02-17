@@ -4,9 +4,9 @@ import esphome.codegen as cg
 from esphome.const import (
     CONF_DOMAIN,
     CONF_ID,
+    CONF_MAC_ADDRESS,
     CONF_MANUAL_IP,
     CONF_STATIC_IP,
-    # CONF_TYPE,
     CONF_USE_ADDRESS,
     CONF_GATEWAY,
     CONF_SUBNET,
@@ -54,6 +54,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MANUAL_IP): MANUAL_IP_SCHEMA,
             cv.Optional(CONF_DOMAIN, default=".local"): cv.domain_name,
             cv.Optional(CONF_USE_ADDRESS): cv.string_strict,
+            cv.Optional(CONF_MAC_ADDRESS): cv.mac_address,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _validate,
@@ -82,8 +83,16 @@ async def to_code(config):
         cg.add(var.set_manual_ip(manual_ip(config[CONF_MANUAL_IP])))
 
 
-    #cg.add_define("USE_ETHERNET")
+    if mac_address := config.get(CONF_MAC_ADDRESS):
+        cg.add(var.set_fixed_mac(mac_address.parts))
+
     cg.add_define("USE_ETHERNET")
+
+    # ESPHome's built-in get_mac_address_raw() on RP2040 without WiFi is a no-op,
+    # leaving the MAC buffer uninitialized. This causes HomeAssistant to see a new
+    # device on every reboot. We use --wrap to intercept the function and provide
+    # a stable MAC derived from the RP2040's unique board ID.
+    cg.add_build_flag("-Wl,--wrap=_ZN7esphome19get_mac_address_rawEPh")
 
     #if CORE.using_arduino:
     #    cg.add_library("W5500lwIP", None)

@@ -6,10 +6,53 @@
 #include <lwip/dns.h>
 #include <Arduino.h>
 #include <W5500lwIP.h>
+#include <pico/unique_id.h>
+#include <cstring>
 #define WIZNET_RSTn 20
 #define WIZNET_CS   17
 #define WIZNET_INT  21
 Wiznet5500lwIP eth(WIZNET_CS /* chip select */, SPI, WIZNET_INT /* interrupt */);
+
+// Global MAC address used for both the W5500 driver and ESPHome device identity.
+// Lazily initialized from the RP2040's unique board ID, or overridden by user config.
+static uint8_t global_mac[6] = {0};
+static bool global_mac_initialized = false;
+
+// Derive a deterministic MAC address from the RP2040's unique flash ID.
+// This ensures the MAC is stable across reboots.
+static void derive_mac_from_board_id(uint8_t *mac) {
+  pico_unique_board_id_t board_id;
+  pico_get_unique_board_id(&board_id);
+  mac[0] = 0x02;  // locally administered, unicast
+  mac[1] = board_id.id[0];
+  mac[2] = board_id.id[1];
+  mac[3] = board_id.id[2];
+  mac[4] = board_id.id[3];
+  mac[5] = board_id.id[4];
+}
+
+static void ensure_mac_initialized() {
+  if (!global_mac_initialized) {
+    derive_mac_from_board_id(global_mac);
+    global_mac_initialized = true;
+  }
+}
+
+// Override ESPHome's get_mac_address_raw() via the --wrap linker flag.
+//
+// The --wrap flag (added in __init__.py) redirects all calls to
+// esphome::get_mac_address_raw() to this wrapper instead.
+//
+// Mangled name: _ZN7esphome19get_mac_address_rawEPh
+//   _ZN       = nested name
+//   7esphome  = namespace "esphome" (7 chars)
+//   19get_mac_address_raw = function name (19 chars)
+//   E         = end nested
+//   Ph        = pointer to unsigned char (uint8_t*)
+extern "C" void __wrap__ZN7esphome19get_mac_address_rawEPh(uint8_t *mac) {
+  ensure_mac_initialized();
+  memcpy(mac, global_mac, 6);
+}
 
 namespace esphome {
 namespace ethernet {
@@ -43,8 +86,19 @@ void EthernetComponent::setup() {
   digitalWrite(WIZNET_RSTn, HIGH);
   delay(200);
 
+  // Use user-configured MAC if set, otherwise derive from RP2040 board ID
+  if (this->has_fixed_mac_) {
+    memcpy(global_mac, this->fixed_mac_.data(), 6);
+    global_mac_initialized = true;
+  } else {
+    ensure_mac_initialized();
+  }
+
+  ESP_LOGCONFIG(TAG, "MAC address: %02X:%02X:%02X:%02X:%02X:%02X",
+    global_mac[0], global_mac[1], global_mac[2], global_mac[3], global_mac[4], global_mac[5]);
+
   // Start the Ethernet port
-  if (!eth.begin()) {
+  if (!eth.begin(global_mac)) {
     ESP_LOGCONFIG(TAG,"No wired Ethernet hardware detected. Check pinouts, wiring.");
     this->mark_failed();
   }
